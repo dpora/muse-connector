@@ -1,4 +1,4 @@
-"""Tests for the setup wizard (bridge/setup/wizard.py), with wrangler, the Worker
+﻿"""Tests for the setup wizard (bridge/setup/wizard.py), with wrangler, the Worker
 and the client replaced by fakes. Nothing here touches Cloudflare or Muse."""
 
 from __future__ import annotations
@@ -94,8 +94,6 @@ class Wizard(wizard.Wizard):
         self.answers = list(answers)
         kw.setdefault("run", FakeWrangler())
         kw.setdefault("get", FakeWorker())
-        self.ebay_checks: list[tuple[str, str]] = []
-        kw.setdefault("check_ebay", lambda i, s: self.ebay_checks.append((i, s)))
         super().__init__(root, ask=self._ask, say=self.output.append, sleep=lambda s: None,
                          open_folder=lambda p: None, **kw)
 
@@ -122,7 +120,7 @@ class WizardFlowTest(unittest.TestCase):
         return json.loads((self.root / "mpbridge-muse/setup-state.json").read_text(encoding="utf-8"))
 
     def test_full_wrangler_setup(self):
-        (self.root / ".mpbridge.json").write_text('{"ebay_client_id": "keep-me"}', encoding="utf-8")
+        (self.root / ".mpbridge.json").write_text('{"other_setting": "keep-me"}', encoding="utf-8")
         fake = FakeWrangler()
         worker = FakeWorker()
         w = Wizard(self.root, run=fake, get=worker)
@@ -165,7 +163,7 @@ class WizardFlowTest(unittest.TestCase):
 
         # Client config keeps what was there and adds the bridge.
         cfg = json.loads((self.root / ".mpbridge.json").read_text())
-        self.assertEqual(cfg, {"ebay_client_id": "keep-me", "url": URL, "client_key": keys["CLIENT_KEY"]})
+        self.assertEqual(cfg, {"other_setting": "keep-me", "url": URL, "client_key": keys["CLIENT_KEY"]})
 
         self.assertEqual(fake.calls[-1][0], "client")
         self.assertIn("sent back 3 listings", w.text)
@@ -246,91 +244,6 @@ class WizardFlowTest(unittest.TestCase):
         self.assertNotEqual(self.state()["secrets"], old)
         self.assertTrue(list((self.root / "mpbridge-muse").glob("setup-state.*.json")))
         self.assertTrue((self.root / "mpbridge-muse/poll-hook.sh.bak").is_file())
-
-
-@mock.patch.object(wizard.shutil, "which", which)
-class EbayStepTest(unittest.TestCase):
-    def setUp(self):
-        self.root = make_repo()
-        self.addCleanup(shutil.rmtree, self.root, True)
-
-    def config(self):
-        return json.loads((self.root / ".mpbridge.json").read_text(encoding="utf-8"))
-
-    def test_skipped_by_default(self):
-        w = Wizard(self.root)
-        self.assertEqual(w.main(), 0, w.text)
-        self.assertNotIn("ebay_client_id", self.config())
-        self.assertIn("wizard.py --ebay", w.text)
-        self.assertEqual(w.ebay_checks, [])
-
-    def test_added_during_setup(self):
-        # Prompts in order: add eBay? / App ID / Cert ID / Muse done.
-        w = Wizard(self.root, answers=["y", " APP-ID ", "CERT-ID", ""])
-        self.assertEqual(w.main(), 0, w.text)
-        self.assertEqual(w.ebay_checks, [("APP-ID", "CERT-ID")])
-        cfg = self.config()
-        self.assertEqual((cfg["ebay_client_id"], cfg["ebay_client_secret"]), ("APP-ID", "CERT-ID"))
-        self.assertIn("client_key", cfg)
-        self.assertIn("ebay", json.loads((self.root / "mpbridge-muse/setup-state.json").read_text())["done"])
-
-    def test_rejected_keys_ask_again_and_are_not_saved(self):
-        tries = []
-
-        def check(i, s):
-            tries.append((i, s))
-            if s == "WRONG":
-                raise wizard.SetupError("eBay HTTP 401: invalid_client")
-
-        w = Wizard(self.root, check_ebay=check, answers=["y", "APP-ID", "WRONG", "APP-ID", "RIGHT", ""])
-        self.assertEqual(w.main(), 0, w.text)
-        self.assertEqual(tries, [("APP-ID", "WRONG"), ("APP-ID", "RIGHT")])
-        self.assertIn("invalid_client", w.text)
-        self.assertEqual(self.config()["ebay_client_secret"], "RIGHT")
-
-    def test_giving_up_after_rejection_saves_nothing(self):
-        def check(i, s):
-            raise wizard.SetupError("eBay HTTP 401")
-
-        w = Wizard(self.root, check_ebay=check, answers=["y", "APP-ID", "WRONG", "", ""])
-        self.assertEqual(w.main(), 0, w.text)
-        self.assertNotIn("ebay_client_id", self.config())
-
-    def test_existing_keys_are_kept_without_asking(self):
-        (self.root / ".mpbridge.json").write_text('{"ebay_client_id": "A", "ebay_client_secret": "B"}')
-        w = Wizard(self.root)
-        self.assertEqual(w.main(), 0, w.text)
-        self.assertEqual((self.config()["ebay_client_id"], self.config()["ebay_client_secret"]), ("A", "B"))
-        self.assertIn("keeping them", w.text)
-        self.assertEqual(w.ebay_checks, [])
-
-    def test_ebay_only_adds_keys_to_an_existing_setup(self):
-        cfg = {"url": "https://mp-bridge.old.workers.dev", "client_key": "old"}
-        (self.root / ".mpbridge.json").write_text(json.dumps(cfg))
-        w = Wizard(self.root, answers=["APP-ID", "CERT-ID"])
-        self.assertEqual(w.main(ebay_only=True), 0, w.text)
-        self.assertEqual(self.config(), {**cfg, "ebay_client_id": "APP-ID", "ebay_client_secret": "CERT-ID"})
-        self.assertNotIn("already have a bridge", w.text)  # no setup guard, no other steps
-        self.assertFalse((self.root / "mpbridge-muse").exists())
-
-    def test_ebay_only_replaces_keys_only_when_confirmed(self):
-        (self.root / ".mpbridge.json").write_text('{"ebay_client_id": "A", "ebay_client_secret": "B"}')
-        w = Wizard(self.root, answers=[""])
-        self.assertEqual(w.main(ebay_only=True), 0)
-        self.assertEqual(self.config()["ebay_client_id"], "A")
-        w = Wizard(self.root, answers=["y", "C", "D"])
-        self.assertEqual(w.main(ebay_only=True), 0, w.text)
-        self.assertEqual((self.config()["ebay_client_id"], self.config()["ebay_client_secret"]), ("C", "D"))
-
-    def test_check_ebay_keys_turns_ebay_errors_into_setup_errors(self):
-        sys.path.insert(0, str(BRIDGE / "client"))
-        import market
-
-        with mock.patch.object(market.Ebay, "_bearer", side_effect=market.MarketError("eBay HTTP 401: nope")):
-            with self.assertRaisesRegex(wizard.SetupError, "401"):
-                wizard.check_ebay_keys("A", "B")
-        with mock.patch.object(market.Ebay, "_bearer", return_value="token"):
-            wizard.check_ebay_keys("A", "B")
 
 
 class HelperTest(unittest.TestCase):

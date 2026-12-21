@@ -3,11 +3,10 @@
 
     python bridge/setup/wizard.py              # deploy with wrangler (needs Node.js 18+)
     python bridge/setup/wizard.py --dashboard  # you deploy in the Cloudflare dashboard
-    python bridge/setup/wizard.py --ebay       # only add eBay keys (optional), any time
 
 It makes the three secrets, deploys the Worker and its D1 database, checks the
 Worker answers, fills in the files Muse needs, writes your client config,
-optionally adds eBay keys for price comparison, and runs a test search. It
+and runs a test search. It
 stops for the parts only you can do: logging in to Cloudflare, and sending
 Muse its setup message.
 
@@ -19,7 +18,6 @@ over with new keys.
 from __future__ import annotations
 
 import argparse
-import getpass
 import json
 import os
 import re
@@ -50,7 +48,6 @@ STEPS = [
     ("check", "Check the Worker answers"),
     ("muse_files", "Fill in the files for Muse"),
     ("config", "Write your client config"),
-    ("ebay", "Add eBay price comparison (optional)"),
     ("muse", "Set up Muse"),
     ("test", "Run a test search"),
 ]
@@ -120,17 +117,6 @@ def find_workers_url(output: str) -> str | None:
     return urls[-1] if urls else None
 
 
-def check_ebay_keys(client_id: str, client_secret: str) -> None:
-    """Ask eBay for an application token with these keys; raises SetupError if it refuses."""
-    sys.path.insert(0, str(ROOT / "bridge" / "client"))
-    import market  # noqa: PLC0415 - only needed for this check
-
-    try:
-        market.Ebay(client_id, client_secret, cache_path=None)._bearer()
-    except market.MarketError as err:
-        raise SetupError(str(err)) from None
-
-
 def normalize_url(text: str) -> str:
     url = text.strip().rstrip("/")
     if not re.fullmatch(r"https://[A-Za-z0-9.-]+", url):
@@ -146,14 +132,10 @@ class Wizard:
                  say: Callable[[str], None] = print,
                  sleep: Callable[[float], None] = time.sleep,
                  open_folder: Callable[[Path], None] | None = None,
-                 ask_secret: Callable[[str], str] | None = None,
-                 check_ebay: Callable[[str, str], None] = check_ebay_keys,
                  check_timeout: float = 300):
         self.root = root
         self.dashboard = dashboard
         self.run, self.get, self.ask, self.say, self.sleep = run, get, ask, say, sleep
-        self.ask_secret = ask_secret or (ask if ask is not input else getpass.getpass)
-        self.check_ebay = check_ebay
         self.open_folder = open_folder or _open_folder
         self.check_timeout = check_timeout
         self.private = root / "mpbridge-muse"
@@ -206,14 +188,7 @@ class Wizard:
 
     # ------------------------------------------------------------ main flow
 
-    def main(self, restart: bool = False, ebay_only: bool = False) -> int:
-        if ebay_only:
-            try:
-                self.step_ebay(ask_first=False)
-            except SetupError as err:
-                self.say(f"\nStopped: {err}")
-                return 1
-            return 0
+    def main(self, restart: bool = False) -> int:
         self.load(restart)
         if not self.state["done"] and not self.guard_existing_setup():
             return 1
@@ -231,7 +206,8 @@ class Wizard:
             self.state["done"].append(key)
             self.save()
         self.say("\nAll set. Search with:\n  python bridge/client/mpbridge.py search \"road bike\" --limit 5\n"
-                 "or start the search page with:\n  python bridge/demo/server.py")
+                 "For a search page covering Marketplace and Craigslist, with eBay price comparison,\n"
+                 "set up listing-scout next to this folder.")
         self.say("\nSave the three keys in mpbridge-muse/setup-state.json to a password manager; "
                  "that folder is git-ignored but is the only copy on this computer.")
         return 0
@@ -403,44 +379,6 @@ class Wizard:
         self.update_config(url=self.state["url"], client_key=self.state["secrets"]["CLIENT_KEY"])
         self.say("Wrote .mpbridge.json (git-ignored) with the Worker's address and your client key.")
 
-    def step_ebay(self, ask_first: bool = True) -> None:
-        cfg = self.read_config()
-        if cfg.get("ebay_client_id") and cfg.get("ebay_client_secret"):
-            if ask_first or not self.confirm("eBay keys are already in .mpbridge.json. Replace them?",
-                                             default=False):
-                self.say("eBay keys are already in .mpbridge.json; keeping them.")
-                return
-        elif ask_first:
-            self.say("For electronics listings, mp-bridge can compare the asking price with the same product\n"
-                     "on eBay. It needs free eBay developer keys. Without them it still compares listings\n"
-                     "with the rest of your search.")
-            if not self.confirm("Add eBay keys now?", default=False):
-                self.say("Skipped. Add them any time with: python bridge/setup/wizard.py --ebay")
-                return
-
-        self.say("""To get the keys:
-  1. Sign in at https://developer.ebay.com/ (make a free developer account if you need one).
-  2. Under Application Keysets, create a Production keyset. eBay may first ask about
-     marketplace account deletion notifications; mp-bridge keeps no eBay user data, so you
-     can choose the exemption (opt out).
-  3. Copy its App ID (Client ID) and Cert ID (Client Secret).
-""")
-        while True:
-            client_id = self.ask("App ID (Client ID), or Enter to skip: ").strip()
-            if not client_id:
-                self.say("Skipped. Add them any time with: python bridge/setup/wizard.py --ebay")
-                return
-            client_secret = self.ask_secret("Cert ID (Client Secret, not shown as you type): ").strip()
-            self.say("Checking the keys with eBay...")
-            try:
-                self.check_ebay(client_id, client_secret)
-                break
-            except SetupError as err:
-                self.say(f"eBay didn't accept them: {err}\n"
-                         "Check you copied the Production keys (not Sandbox), then try again.")
-        self.update_config(ebay_client_id=client_id, ebay_client_secret=client_secret)
-        self.say("eBay keys work. Saved them in .mpbridge.json (git-ignored).")
-
     def step_muse(self) -> None:
         self.say(f"""This part happens in Muse. In a new Muse chat:
 
@@ -459,7 +397,7 @@ class Wizard:
         self.say("Queuing a test search for \"bike\". Muse should pick it up within about a minute...")
         client = self.root / "bridge" / "client" / "mpbridge.py"
         code, out = self.run([sys.executable, str(client), "search", "bike", "--limit", "3", "--basic",
-                              "--no-market", "--no-photos", "--timeout", "240"], self.root, capture=True)
+                              "--timeout", "240"], self.root, capture=True)
         if code == 0:
             try:
                 count = len(json.loads(out[out.index("{"):]).get("data") or [])
@@ -494,13 +432,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dashboard", action="store_true",
                    help="deploy the Worker yourself in the Cloudflare dashboard instead of with wrangler")
     p.add_argument("--restart", action="store_true", help="start over with new keys")
-    p.add_argument("--ebay", action="store_true",
-                   help="only add or replace the eBay keys for price comparison (optional)")
     args = p.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     try:
-        return Wizard(dashboard=args.dashboard).main(restart=args.restart, ebay_only=args.ebay)
+        return Wizard(dashboard=args.dashboard).main(restart=args.restart)
     except (KeyboardInterrupt, EOFError):
         print("\nStopped. Run this again to pick up where you left off.")
         return 130

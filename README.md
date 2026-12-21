@@ -12,8 +12,10 @@ search, Muse runs it with its own connector, and the JSON comes back to you.
 python bridge/client/mpbridge.py search "road bike" --lat 37.77 --lng -122.42 --radius-miles 15 --max-price 400
 ```
 
-There's also a local web page with a search form, place picker, listing cards
-and paging.
+For a search page that covers Marketplace and Craigslist together, with
+product identification and eBay price comparison, see
+[listing-scout](../listing-scout), which uses this repo as its Marketplace
+connector. muse-connector works fine without it.
 
 > **Unofficial, personal-use project.** It isn't made, endorsed or supported by
 > Meta or Muse. Each person runs their own copy against their own Muse and
@@ -48,7 +50,7 @@ is built around that:
  your PC                        Cloudflare (free plan)                 your Muse VM
 ┌──────────────┐  POST job    ┌─────────────────────────┐  poll every ┌──────────────────────┐
 │ mpbridge.py  │─────────────▶│  Worker  +  D1 queue    │◀────15 s────│ poll-hook.sh (hook)  │
-│ or demo page │◀─────────────│  /v1/jobs, /v1/poll,    │             └─────────┬────────────┘
+│ or your code │◀─────────────│  /v1/jobs, /v1/poll,    │             └─────────┬────────────┘
 └──────────────┘  GET result  │  /v1/agent/...          │                       │ wake
                               │                         │  claim job  ┌─────────▼────────────┐
                               │                         │◀────────────│ Muse agent           │
@@ -59,7 +61,7 @@ is built around that:
 
 ### The life of one search
 
-1. **You queue it.** The client (or demo page) sends a job such as
+1. **You queue it.** The client (or your own code) sends a job such as
    `{"op": "search", "query": ["road bike"], "max_price": 400}` to the Worker
    with your **client key**. The Worker checks it against a strict schema,
    stores it in its D1 database as `queued` and returns a job ID.
@@ -87,7 +89,7 @@ poll, a few seconds for the agent to wake, then the Facebook calls.
 
 | Secret | Who holds it | What it can do |
 |---|---|---|
-| `CLIENT_KEY` | You (your scripts, the demo server) | Queue jobs and read results. |
+| `CLIENT_KEY` | You (your scripts, listing-scout's server) | Queue jobs and read results. |
 | `AGENT_KEY` | Your Muse (stored as a secret, never in a chat) | Claim jobs and post results. It **can't** queue work, so Muse can't give itself jobs. |
 | `POLL_TOKEN` | Part of the poll URL in the hook script | Ask "is a job waiting?" and get back a job ID. Nothing else. |
 
@@ -117,7 +119,7 @@ The Worker compares keys in constant time and rejects anything else.
 | `bridge/muse/poll-hook.sh` | Muse VM, as a hook | bash |
 | `bridge/muse/run_job.py` | Muse VM, run by the agent | Python 3, standard library only |
 | `bridge/client/mpbridge.py` | Your computer | Python 3.9+, standard library only |
-| `bridge/demo/` | Your computer, 127.0.0.1 only | Python server + plain HTML/JS |
+| `bridge/setup/wizard.py` | Your computer | Python 3.9+, standard library only |
 
 ---
 
@@ -136,11 +138,6 @@ With extra detail (on by default in the client, `--basic` turns it off):
 - `details`: extra attributes. In practice this has been empty (`{}`).
 
 The client adds `price_amount` and `distance_miles` as numbers, for sorting.
-
-For electronics, it also adds a `market` object: how the asking price compares
-with the same product elsewhere in the search and, if you've added eBay keys
-(optional), with buy-it-now prices on eBay. See *Market value (electronics)* in
-[bridge/README.md](bridge/README.md); `--no-market` turns it off.
 
 Each page has `paging.cursors.after`; pass it back as `after` to get the next
 page. Field-by-field reference: [bridge/README.md](bridge/README.md).
@@ -185,10 +182,6 @@ and sending Muse its setup message.
   off. Progress and your keys are kept in `mpbridge-muse/setup-state.json`
   (git-ignored). `--restart` starts over with new keys.
 - If you already have a working setup, it asks before replacing anything.
-- It offers to add **eBay price comparison** (optional, off unless you say
-  yes). That needs free eBay developer keys; the wizard says where to get
-  them and checks them with eBay before saving. Add them later with
-  `python bridge/setup/wizard.py --ebay`.
 
 The steps below are what the wizard does, if you'd rather do them by hand.
 Plan on about 30 minutes the first time. You'll do steps 1 to 4 once.
@@ -294,14 +287,6 @@ python bridge/client/mpbridge.py search "road bike" --limit 5 --basic
 You should see `queued`, then `done` within about 40 seconds, then JSON. If
 it stays `queued`, see [Troubleshooting](#troubleshooting).
 
-### 6. Start the demo page (optional)
-
-```powershell
-python bridge/demo/server.py
-```
-
-Open <http://127.0.0.1:8765/>. Stop it with Ctrl+C.
-
 ---
 
 ## Using it
@@ -334,22 +319,6 @@ vehicle year, mileage and transmission.
 Exit codes: `0` done, `1` error, `2` job failed or expired, `3` still waiting
 at `--timeout`.
 
-### Demo page
-
-`python bridge/demo/server.py`, then <http://127.0.0.1:8765/>.
-
-- **Place picker:** type a city, ZIP code or address and press Find. Lookups
-  go to OpenStreetMap's Nominatim (only when you press Find), and your last
-  six places are kept as buttons. "Use my location" asks the browser instead.
-- **Every search option** the bridge supports, with categories as a menu.
-- **Pages (1 to 5)** fetches several pages in a row, skips duplicates, and
-  can be stopped after the current page.
-- **Cards** with photo, price, condition, distance, age, seller rating and
-  description, re-sortable by price, distance, newest or rating.
-
-The demo server holds your client key; the browser never sees it. It listens
-on 127.0.0.1 only and rejects requests from other websites.
-
 ### From your own code
 
 It's plain HTTP and JSON. Any language works:
@@ -381,7 +350,7 @@ such as Python's `Python-urllib` (error 1010). The full job schema is in
   cursor; pages can overlap a little, so remove duplicates by `listing_id`.
 - **Results run out.** A search eventually returns an empty page, and
   Facebook still includes a cursor with it. Treat the first empty page as the
-  end; the demo page does.
+  end; listing-scout does.
 - **Rate limits.** The Worker allows 30 jobs an hour and 5 waiting at once.
   Muse has its own hourly and daily limits on connector calls (the numbers
   aren't published), and Facebook rate-limits fast repeated searches. Extra
@@ -403,8 +372,8 @@ such as Python's `Python-urllib` (error 1010). The full job schema is in
   be measured from the Facebook account's own location rather than the search
   point, and results came back from outside the radius. Sort or filter on
   your side if you need a strict cutoff.
-- **Location must be coordinates.** facebook-cli takes no place names. The
-  demo page converts places to coordinates for you.
+- **Location must be coordinates.** facebook-cli takes no place names.
+  listing-scout converts places to coordinates for you.
 - **Categories:** only the 27 names facebook-cli documents (`vehicles`,
   `auto-parts`, `bikes`, `electronics`, …) or numeric IDs. No list of numeric
   IDs is available. Only `auto-parts`, `electronics` and `vehicles` have been
@@ -462,8 +431,8 @@ python -m unittest discover -s bridge/tests -v
 ```
 
 The Python tests need nothing installed. They run the client, `run_job.py`
-and the demo server against a stand-in queue, a fake `facebook-cli` and a
-stand-in geocoder, so they never touch Facebook, Muse or Cloudflare.
+and the setup wizard against a stand-in queue, a fake `facebook-cli` and a
+fake `wrangler`, so they never touch Facebook, Muse or Cloudflare.
 
 To test the real Worker code locally (leases, retries, expiry, cron cleanup,
 limits), see the *Tests* section of [bridge/README.md](bridge/README.md). It
@@ -490,8 +459,7 @@ Please keep these when you change things:
    `.mpbridge.json` and Muse's secret storage. `.gitignore` covers the
    usual places; check `git status` before you commit.
 8. **Python standard library only** for anything that runs in Muse or on a
-   user's computer, so there's nothing to install. (Reading text in photos
-   is the one opt-in exception: it needs PaddleOCR, see bridge/README.md.)
+   user's computer, so there's nothing to install.
 
 ### Common changes
 
@@ -503,10 +471,8 @@ Please keep these when you change things:
    key and its `facebook-cli` flag to `SEARCH_FLAGS`.
 3. `bridge/client/mpbridge.py`: an argument in `parser()` and the field in
    `build_job()`.
-4. `bridge/demo/static/`: a form field in `index.html` and the field in
-   `buildJob()` in `app.js`.
-5. `bridge/tests/test_bridge.py`: accept and reject cases, and an argv check.
-6. Redeploy the Worker, and give Muse the new `run_job.py`.
+4. `bridge/tests/test_bridge.py`: accept and reject cases, and an argv check.
+5. Redeploy the Worker, and give Muse the new `run_job.py`.
 
 **Add a new read-only operation** (for example saved listings): add it to the
 ops in both validators, add its command to `build_argv()` in `run_job.py`,
@@ -524,7 +490,7 @@ facebook-cli can do; check the command really is read-only.
 | `bridge/worker/` | `npx wrangler deploy` (or paste the new `index.js` in the dashboard) |
 | `bridge/muse/run_job.py` | Give Muse the new file and ask it to replace the saved runner, saying what changed |
 | `bridge/muse/poll-hook.sh` | Give Muse the new script for the `mp-bridge-poll` hook |
-| Client or demo | Nothing; restart the demo server |
+| Client or wizard | Nothing |
 
 Deploy the Worker first when you widen what's accepted, so the old runner just
 rejects the new field until Muse updates. When you narrow it, update the
@@ -573,8 +539,7 @@ or Muse.
 bridge/
   worker/          Cloudflare Worker: src/index.js, schema.sql, wrangler.toml
   muse/            What runs inside Muse: run_job.py, poll-hook.sh (template), SETUP.md
-  client/          mpbridge.py command-line client
-  demo/            Local search page: server.py and static/
+  client/          mpbridge.py command-line client (and settings.py)
   setup/           wizard.py: guided setup from a fresh copy
   tests/           Python tests, and an optional live Worker test
   README.md        Technical reference: job schema, fields, limits, tests

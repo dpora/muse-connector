@@ -5,12 +5,8 @@
 
 Searches add each listing's seller info (name, rating, rating count, account
 age) and listing details by default; pass --basic for search results only.
-Every listing also gets numeric price_amount and distance_miles, and a
-"product" object saying what it is selling (see identify.py). Drives also get
-a "market" object comparing the price with eBay and the rest of the search
-(see market.py; eBay needs keys, --no-market skips it). With PaddleOCR
-installed, the text in photos of drives and unclear listings is read too
-(see photos.py; --no-photos skips it).
+Every listing also gets numeric price_amount and distance_miles, for sorting.
+(Product identification, eBay prices and a search page are in listing-scout.)
     python mpbridge.py details https://www.facebook.com/marketplace/item/1234567890/
     python mpbridge.py seller 1234567890
     python mpbridge.py get <job-id>
@@ -37,13 +33,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-# identify.py sits next to this file; `python -I` leaves this folder off the import path.
+# settings.py sits next to this file; `python -I` leaves this folder off the import path.
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
-from identify import add_products  # noqa: E402
-from market import add_market, load_ebay  # noqa: E402
-from photos import PhotoReader  # noqa: E402
 from settings import config_path  # noqa: E402
 
 ITEM_URL_RE = re.compile(r"facebook\.com/marketplace/item/(\d{1,25})")
@@ -183,10 +176,7 @@ def parser() -> argparse.ArgumentParser:
         sp.add_argument("--no-wait", action="store_true", help="print the job ID and exit")
         sp.add_argument("--timeout", type=float, default=180, help="seconds to wait for the result (default 180)")
         sp.add_argument("--interval", type=float, default=3, help="seconds between checks (default 3)")
-        sp.add_argument("--no-market", action="store_true",
-                        help="skip market prices for electronics (eBay lookups, when eBay keys are configured)")
-        sp.add_argument("--no-photos", action="store_true",
-                        help="don't read the text in listing photos (only happens when PaddleOCR is installed)")
+
 
     s = sub.add_parser("search", help="search Marketplace listings")
     s.add_argument("terms", nargs="+", help="1 to 3 search terms (alternates are searched together)")
@@ -251,13 +241,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if job["status"] == "done":
-        result = add_products(add_numbers(job["result"]))
-        if not getattr(args, "no_photos", False):
-            reader = PhotoReader(log=lambda msg: print(msg, file=sys.stderr))
-            if reader.available and reader.apply(result, wait=True)["read"]:
-                add_products(result)
-        if not getattr(args, "no_market", False):
-            add_market(result, load_ebay(args.config))
+        result = add_numbers(job["result"])
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0
     if job["status"] in ("failed", "expired"):
