@@ -137,6 +137,11 @@ With extra detail (on by default in the client, `--basic` turns it off):
 
 The client adds `price_amount` and `distance_miles` as numbers, for sorting.
 
+For electronics, it also adds a `market` object: how the asking price compares
+with the same product elsewhere in the search and, if you've added eBay keys
+(optional), with buy-it-now prices on eBay. See *Market value (electronics)* in
+[bridge/README.md](bridge/README.md); `--no-market` turns it off.
+
 Each page has `paging.cursors.after`; pass it back as `after` to get the next
 page. Field-by-field reference: [bridge/README.md](bridge/README.md).
 
@@ -180,6 +185,10 @@ and sending Muse its setup message.
   off. Progress and your keys are kept in `mpbridge-muse/setup-state.json`
   (git-ignored). `--restart` starts over with new keys.
 - If you already have a working setup, it asks before replacing anything.
+- It offers to add **eBay price comparison** (optional, off unless you say
+  yes). That needs free eBay developer keys; the wizard says where to get
+  them and checks them with eBay before saving. Add them later with
+  `python bridge/setup/wizard.py --ebay`.
 
 The steps below are what the wizard does, if you'd rather do them by hand.
 Plan on about 30 minutes the first time. You'll do steps 1 to 4 once.
