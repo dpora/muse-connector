@@ -1,0 +1,27 @@
+name = "mp-bridge"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Create it with: wrangler d1 create mp-bridge  (then paste the id here).
+# The setup wizard (bridge/setup/wizard.py) fills this in for you.
+[[d1_databases]]
+binding = "DB"
+database_name = "mp-bridge"
+database_id = "YOUR-D1-DATABASE-ID"
+
+# Expires stale jobs and deletes week-old ones.
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+MAX_JOBS_PER_HOUR = "30"     # keep Facebook traffic at personal-use levels
+MAX_ACTIVE_JOBS = "5"        # queued + running at once
+OFFER_COOLDOWN_SECS = "90"   # don't hand the same job to the poll hook again for this long
+LEASE_SECS = "300"           # a claimed job with no result is re-offered after this
+MAX_ATTEMPTS = "3"           # claims before a job is marked failed
+QUEUE_TTL_SECS = "900"       # a job nobody picks up expires after this
+
+# Secrets (32+ characters each), set with `wrangler secret put <NAME>`:
+#   CLIENT_KEY  - your own code: create and read jobs
+#   AGENT_KEY   - the Muse agent: claim jobs and post results
+#   POLL_TOKEN  - path segment of the poll URL the Muse hook calls

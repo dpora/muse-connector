@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>mp-bridge search</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>Marketplace search <span class="via">via Muse</span></h1>
+    <p class="hint">Each page is a job that Muse picks up and runs. Expect 10 to 40 seconds a page.</p>
+  </header>
+
+  <main>
+    <form id="search" autocomplete="off" novalidate>
+      <fieldset>
+        <legend>Search</legend>
+        <label class="wide">Query <input name="q1" required maxlength="100" placeholder="road bike"></label>
+        <label>Also search <input name="q2" maxlength="100" placeholder="optional"></label>
+        <label>And <input name="q3" maxlength="100" placeholder="optional"></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Price and age</legend>
+        <label>Min price ($) <input name="min_price" type="number" min="0" step="1"></label>
+        <label>Max price ($) <input name="max_price" type="number" min="0" step="1"></label>
+        <label>Listed within (days) <input name="max_listing_age_days" type="number" min="1" max="365" step="1"></label>
+      </fieldset>
+
+      <fieldset class="location">
+        <legend>Location</legend>
+        <div class="picker">
+          <div class="place-row">
+            <label class="wide">Place
+              <input id="place-query" type="search" maxlength="120" placeholder="City, ZIP code or address" autocomplete="off">
+            </label>
+            <button type="button" id="place-find">Find</button>
+            <button type="button" id="locate" class="secondary">Use my location</button>
+          </div>
+          <ul id="place-results" class="place-results" hidden></ul>
+          <p id="place-chosen" class="place-chosen">No location set.</p>
+          <div id="place-recent" class="place-recent" hidden></div>
+          <p class="credit">Place search by <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>
+        </div>
+        <label>Within
+          <select name="radius">
+            <option value="">any distance</option>
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="5">5</option>
+            <option value="10">10</option>
+            <option value="15">15</option>
+            <option value="25">25</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+            <option value="250">250</option>
+            <option value="500">500</option>
+          </select>
+        </label>
+        <label>Unit
+          <select name="radius_unit">
+            <option value="miles">miles</option>
+            <option value="km">km</option>
+          </select>
+        </label>
+        <input type="hidden" name="place_label">
+        <details class="coords">
+          <summary>Coordinates</summary>
+          <div class="coord-row">
+            <label>Latitude <input name="latitude" type="number" step="any" min="-90" max="90"></label>
+            <label>Longitude <input name="longitude" type="number" step="any" min="-180" max="180"></label>
+            <button type="button" id="place-clear" class="secondary">Clear location</button>
+          </div>
+        </details>
+      </fieldset>
+
+      <fieldset>
+        <legend>Filters</legend>
+        <label>Sort
+          <select name="sort_by">
+            <option value="">Best match</option>
+            <option value="creation_time_descend">Newest first</option>
+            <option value="price_ascend">Price: low to high</option>
+            <option value="price_descend">Price: high to low</option>
+            <option value="distance_ascend">Distance: nearest</option>
+          </select>
+        </label>
+        <label>Delivery
+          <select name="delivery_method">
+            <option value="">Any</option>
+            <option value="local_pickup_only">Local pickup only</option>
+            <option value="shipping_only">Shipping only</option>
+            <option value="pickup_and_shipping">Pickup and shipping</option>
+          </select>
+        </label>
+        <label>Results per page <input name="limit" type="number" min="1" max="20" step="1" placeholder="20"></label>
+        <label>Pages
+          <select name="pages">
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+          </select>
+        </label>
+        <label>Category
+          <select name="category">
+            <option value="">Any</option>
+            <option value="vehicles">Vehicles</option>
+            <option value="auto-parts">Auto parts</option>
+            <option value="bicycles">Bikes</option>
+            <option value="electronics">Electronics</option>
+            <option value="home">Home</option>
+            <option value="furniture">Furniture</option>
+            <option value="garden">Garden</option>
+            <option value="clothing">Clothing</option>
+            <option value="toys">Toys</option>
+            <option value="games">Games</option>
+            <option value="sports">Sports</option>
+            <option value="outdoor">Outdoor</option>
+            <option value="hobbies">Hobbies</option>
+            <option value="music">Music</option>
+            <option value="instruments">Instruments</option>
+            <option value="office">Office</option>
+            <option value="pets">Pets</option>
+            <option value="family">Family</option>
+            <option value="entertainment">Entertainment</option>
+            <option value="housing">Housing</option>
+            <option value="free">Free stuff</option>
+            <option value="classifieds">Classifieds</option>
+            <option value="specialty">Specialty</option>
+            <option value="miscellaneous">Miscellaneous</option>
+          </select>
+        </label>
+        <div class="checks" role="group" aria-label="Condition">
+          <span class="group-label">Condition</span>
+          <label><input type="checkbox" name="conditions" value="new"> New</label>
+          <label><input type="checkbox" name="conditions" value="used_like_new"> Like new</label>
+          <label><input type="checkbox" name="conditions" value="used_good"> Good</label>
+          <label><input type="checkbox" name="conditions" value="used_fair"> Fair</label>
+          <label><input type="checkbox" name="conditions" value="used"> Used</label>
+          <label><input type="checkbox" name="conditions" value="refurbished"> Refurbished</label>
+        </div>
+      </fieldset>
+
+      <details class="vehicles">
+        <summary>Vehicle filters</summary>
+        <fieldset>
+          <label>Min year <input name="min_year" type="number" min="1900" step="1"></label>
+          <label>Max year <input name="max_year" type="number" min="1900" step="1"></label>
+          <label>Min mileage <input name="min_mileage_miles" type="number" min="1" step="1"></label>
+          <label>Max mileage <input name="max_mileage_miles" type="number" min="1" step="1"></label>
+          <label>Transmission
+            <select name="transmission">
+              <option value="">Any</option>
+              <option value="automatic">Automatic</option>
+              <option value="manual">Manual</option>
+            </select>
+          </label>
+        </fieldset>
+      </details>
+
+      <fieldset>
+        <legend>Extra detail (slower)</legend>
+        <div class="checks">
+          <label><input type="checkbox" name="enrich" value="seller" checked> Seller rating and account age</label>
+          <label><input type="checkbox" name="enrich" value="details" checked> Listing details</label>
+        </div>
+      </fieldset>
+
+      <div class="actions">
+        <button type="submit" id="go">Search</button>
+        <button type="button" id="reset" class="secondary">Clear form</button>
+      </div>
+    </form>
+
+    <section id="output" aria-live="polite">
+      <div id="status" class="status" hidden></div>
+      <div id="toolbar" class="toolbar" hidden>
+        <span id="count"></span>
+        <label>Show
+          <select id="order">
+            <option value="">as returned</option>
+            <option value="price_asc">price: low to high</option>
+            <option value="price_desc">price: high to low</option>
+            <option value="distance">nearest</option>
+            <option value="newest">newest</option>
+            <option value="rating">seller rating</option>
+            <option value="product">same product together</option>
+            <option value="deal">best deal vs market</option>
+          </select>
+        </label>
+      </div>
+      <div id="results" class="grid"></div>
+      <div class="actions">
+        <button type="button" id="more" hidden>Load next page</button>
+        <button type="button" id="stop" class="secondary" hidden>Stop after this page</button>
+      </div>
+      <details id="raw" hidden>
+        <summary>Raw JSON of the last page</summary>
+        <pre id="raw-json"></pre>
+      </details>
+    </section>
+  </main>
+
+  <template id="card">
+    <article class="card">
+      <a class="photo" target="_blank" rel="noopener noreferrer"><img alt="" loading="lazy" referrerpolicy="no-referrer"></a>
+      <div class="body">
+        <h2><a class="title" target="_blank" rel="noopener noreferrer"></a></h2>
+        <p class="product"><span class="name"></span><span class="facts"></span></p>
+        <p class="price"></p>
+        <p class="market"><span class="verdict"></span> <span class="detail"></span></p>
+        <p class="meta"></p>
+        <p class="seller"></p>
+        <details class="desc"><summary>Description</summary><p></p></details>
+      </div>
+    </article>
+  </template>
+
+  <script src="/app.js"></script>
+</body>
+</html>

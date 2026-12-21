@@ -1,0 +1,29 @@
+# ---- Secrets: never commit these
+# mpbridge-muse/ holds a filled-in hook script with the real poll URL and token.
+mpbridge-muse/
+agent-key.txt
+.mpbridge.json
+.mpbridge.json.bak
+.dev.vars
+.env
+*.key
+
+# ---- Local research material: not ours to publish
+# Exports of Muse's VM filesystem are Meta's software (and far over GitHub's
+# file size limit). Browser captures contain session tokens and personal data.
+muse-export-bin/
+muse-export-parts/
+muse-export-system/
+muse-export-system-parts/
+muse-export-*.zip
+muse-app/
+*.har
+
+# ---- Build and tool output
+__pycache__/
+*.pyc
+node_modules/
+.wrangler/
+.venv-ocr/
+.DS_Store
+Thumbs.db

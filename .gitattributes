@@ -1,0 +1,3 @@
+* text=auto
+# Runs under bash inside Muse.
+*.sh text eol=lf
