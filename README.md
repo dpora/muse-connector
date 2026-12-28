@@ -151,7 +151,8 @@ page. Field-by-field reference: [bridge/README.md](bridge/README.md).
 - **A Cloudflare account** (free). The Worker and D1 database fit comfortably
   in the free plan: polling every 15 s is about 6,000 requests a day.
 - **Python 3.9 or newer** on your computer. No packages to install.
-- **Node.js 18+**, only if you deploy with the `wrangler` command line. You can
+- **Node.js 22.19 or newer** (wrangler's minimum; the wizard checks), only if you
+  deploy with the `wrangler` command line. You can
   deploy from the Cloudflare dashboard instead.
 
 Commands below are for PowerShell on Windows. On macOS or Linux use `python3`

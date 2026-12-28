@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Set up mp-bridge from a fresh copy of the repo, step by step.
 
-    python bridge/setup/wizard.py              # deploy with wrangler (needs Node.js 18+)
+    python bridge/setup/wizard.py              # deploy with wrangler (needs a recent Node.js LTS)
     python bridge/setup/wizard.py --dashboard  # you deploy in the Cloudflare dashboard
 
 It makes the three secrets, deploys the Worker and its D1 database, checks the
@@ -40,7 +40,8 @@ TEMPLATE_HOST = "https://mp-bridge.YOUR-SUBDOMAIN.workers.dev"
 POLL_LINE_RE = re.compile(r"^POLL_URL='[^']*'$", re.M)
 DB_ID_RE = re.compile(r'^(database_id\s*=\s*)"[^"]*"', re.M)
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-WORKERS_URL_RE = re.compile(r"https://[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev")
+NODE_PACKAGE_RE = re.compile(r"\bOpenJS\.NodeJS(?:\.[A-Za-z0-9]+)?\b")
+WORKERS_URL_RE =re.compile(r"https://[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev")
 
 STEPS = [
     ("secrets", "Make the three secrets"),
@@ -97,6 +98,12 @@ def fill_setup_message(template: str, url: str) -> str:
     if TEMPLATE_HOST not in template:
         raise SetupError(f"couldn't find {TEMPLATE_HOST} in bridge/muse/SETUP.md")
     return template.replace(TEMPLATE_HOST, url)
+
+
+def parse_min_version(text: str) -> tuple[int, int, int] | None:
+    """The first x.y.z in text, e.g. 'v22.13.0' or '>=22.19.0' (missing parts count as 0)."""
+    m = re.search(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?", text)
+    return tuple(int(p or 0) for p in m.groups()) if m else None
 
 
 def find_database(listing: str) -> str | None:
@@ -245,18 +252,21 @@ class Wizard:
         self.node = shutil.which("node")
         npm = shutil.which("npm")
         if not self.node or not npm:
-            raise SetupError("Node.js isn't installed (or not on PATH). Install Node.js 18 or newer from "
+            raise SetupError("Node.js isn't installed (or not on PATH). Install the current Node.js LTS from "
                              "https://nodejs.org, or run this with --dashboard to deploy in the Cloudflare "
                              "dashboard instead.")
         if not (self.worker / "node_modules" / "wrangler").is_dir():
             self.say("Installing wrangler (Cloudflare's command-line tool)...")
             if self.run([npm, "install"], self.worker)[0] != 0:
                 raise SetupError("npm install failed in bridge/worker")
+        self.check_node_version()
 
         if self.wrangler("whoami", "--json", capture=True, echo=False)[0] != 0:
             self.say("Log in to Cloudflare in the browser window that opens. Make a free account there if "
                      "you don't have one.")
-            self.wrangler("login")
+            if self.wrangler("login")[0] != 0:
+                raise SetupError("wrangler login didn't finish (see its message above). Run this again to "
+                                 "retry the login, or use --dashboard to deploy in the Cloudflare dashboard.")
             if self.wrangler("whoami", "--json", capture=True, echo=False)[0] != 0:
                 raise SetupError("not logged in to Cloudflare")
 
@@ -294,6 +304,65 @@ class Wizard:
         if self.wrangler("secret", "bulk", capture=True, stdin=json.dumps(self.state["secrets"]))[0] != 0:
             raise SetupError("couldn't store the secrets (see wrangler's message above)")
         self.say(f"Deployed: {url}")
+
+    def check_node_version(self) -> None:
+        """Stop before logging in if the installed wrangler won't run on this Node.js.
+
+        Wrangler refuses to start on a Node older than its package.json's engines
+        field, so `wrangler login` would fail without ever opening the browser."""
+        try:
+            pkg = json.loads((self.worker / "node_modules" / "wrangler" / "package.json")
+                             .read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        needed = parse_min_version(str((pkg.get("engines") or {}).get("node", "")))
+        if not needed:
+            return
+        have = self.node_version()
+        if not have or have >= needed:
+            return
+        want, got = ".".join(map(str, needed)), ".".join(map(str, have))
+        self.say(f"wrangler needs Node.js {want} or newer, and you have {got}.")
+        if self.update_node():
+            have = self.node_version()
+            if have and have >= needed:
+                self.say(f"Node.js is now {'.'.join(map(str, have))}.")
+                return
+            raise SetupError(
+                f"Node.js was updated, but {self.node} still reports {'.'.join(map(str, have or ()))}. "
+                "Open a new terminal so the new version is on PATH, and run this again.")
+        how = ("winget install OpenJS.NodeJS.LTS" if os.name == "nt"
+               else "your package manager or nvm")
+        raise SetupError(
+            f"Node.js {got} is too old for wrangler, so it can't open the Cloudflare login.\n"
+            f"Update Node.js (https://nodejs.org, or {how}), open a new terminal so the new version is on "
+            "PATH, and run this again.\nOr run this with --dashboard to deploy in the Cloudflare dashboard "
+            "without Node.js.")
+
+    def node_version(self) -> tuple[int, int, int] | None:
+        code, out = self.run([self.node, "--version"], self.worker, capture=True)
+        return parse_min_version(out) if code == 0 else None
+
+    def update_node(self) -> bool:
+        """Offer to update Node.js with winget. True if an update was run."""
+        winget = shutil.which("winget")
+        if not winget:
+            return False
+        if not self.confirm("Update Node.js now with winget? (Windows may ask you to allow the installer)"):
+            return False
+        flags = ["--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity"]
+        # Upgrade the package Node.js was installed as (OpenJS.NodeJS.22, .LTS, ...), else install the LTS.
+        _, listing = self.run([winget, "list", "--id", "OpenJS.NodeJS", "--accept-source-agreements",
+                               "--disable-interactivity"], self.worker, capture=True)
+        found = NODE_PACKAGE_RE.search(listing)
+        if found:
+            self.say(f"Updating {found.group(0)}...")
+            argv = [winget, "upgrade", "--id", found.group(0), "--exact", *flags]
+        else:
+            self.say("Installing Node.js LTS...")
+            argv = [winget, "install", "--id", "OpenJS.NodeJS.LTS", "--exact", *flags]
+        self.run(argv, self.worker)  # its exit code is unreliable (e.g. "no update"); the recheck decides
+        return True
 
     def worker_by_dashboard(self) -> None:
         s = self.state["secrets"]
