@@ -24,6 +24,7 @@ Exit codes: 0 done, 1 error, 2 job failed or expired, 3 still waiting at timeout
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -76,7 +77,29 @@ def load_config(path: str | None) -> tuple[str, str]:
     return url.rstrip("/"), key
 
 
+GET_RETRY_DELAYS = (0.5, 1.5)  # pauses before retrying a GET whose connection dropped
+
+
 def api(base: str, key: str, method: str, path: str, body: dict | None = None) -> dict:
+    """Call the bridge. A GET is retried after a dropped connection (Windows error 10054
+    and the like); it only reads, so repeating it is harmless. Other methods are sent
+    once: a POST cut off after the Worker got it would otherwise queue the job twice."""
+    delays = GET_RETRY_DELAYS if method == "GET" else ()
+    for attempt in range(len(delays) + 1):
+        try:
+            return _api_once(base, key, method, path, body)
+        except _Unreachable as err:
+            if attempt == len(delays):
+                raise BridgeError(f"can't reach the bridge: {err}") from None
+            time.sleep(delays[attempt])
+    raise AssertionError("unreachable")
+
+
+class _Unreachable(Exception):
+    """The request never got an HTTP answer (connection refused, reset or timed out)."""
+
+
+def _api_once(base: str, key: str, method: str, path: str, body: dict | None) -> dict:
     data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request(base + path, data=data, method=method)
     req.add_header("Authorization", f"Bearer {key}")
@@ -96,7 +119,10 @@ def api(base: str, key: str, method: str, path: str, body: dict | None = None) -
             pass
         raise BridgeError(f"HTTP {err.code}: {detail}") from None
     except urllib.error.URLError as err:
-        raise BridgeError(f"can't reach the bridge: {err.reason}") from None
+        raise _Unreachable(err.reason) from None
+    except (OSError, http.client.HTTPException) as err:
+        # A reset while reading the answer arrives bare, not wrapped in URLError.
+        raise _Unreachable(err) from None
 
 
 def build_job(args: argparse.Namespace) -> dict:

@@ -17,6 +17,7 @@ import uuid
 from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "muse"))
@@ -162,6 +163,45 @@ class Client(unittest.TestCase):
         self.assertEqual(result["data"][0]["distance_miles"], 3.5)
         self.assertNotIn("price_amount", result["data"][1])
         self.assertEqual(result["data"][2]["price_amount"], 40.5)
+
+    def _urlopen(self, failures):
+        """A stand-in urlopen that fails with each of `failures` in turn, then answers."""
+        calls = []
+
+        class Answer(io.BytesIO):
+            def __enter__(self):
+                return self
+
+        def urlopen(req, timeout=None):
+            calls.append(req.get_method())
+            if len(calls) <= len(failures):
+                raise failures[len(calls) - 1]
+            return Answer(b'{"status": "done"}')
+        return urlopen, calls
+
+    def test_get_is_retried_after_dropped_connection(self):
+        reset = ConnectionResetError(10054, "An existing connection was forcibly closed by the remote host")
+        urlopen, calls = self._urlopen([mpbridge.urllib.error.URLError(reset), reset])
+        with mock.patch.object(mpbridge.urllib.request, "urlopen", urlopen), \
+             mock.patch.object(mpbridge.time, "sleep", lambda s: None):
+            self.assertEqual(mpbridge.api("https://b", "k", "GET", "/v1/jobs/x"), {"status": "done"})
+        self.assertEqual(calls, ["GET", "GET", "GET"])
+
+    def test_get_gives_up_after_retries(self):
+        reset = ConnectionResetError(10054, "forcibly closed")
+        urlopen, calls = self._urlopen([reset] * 5)
+        with mock.patch.object(mpbridge.urllib.request, "urlopen", urlopen), \
+             mock.patch.object(mpbridge.time, "sleep", lambda s: None):
+            with self.assertRaisesRegex(mpbridge.BridgeError, "can't reach the bridge: .*forcibly closed"):
+                mpbridge.api("https://b", "k", "GET", "/v1/jobs/x")
+        self.assertEqual(len(calls), 3)
+
+    def test_post_is_not_retried(self):
+        urlopen, calls = self._urlopen([ConnectionResetError(10054, "forcibly closed")])
+        with mock.patch.object(mpbridge.urllib.request, "urlopen", urlopen):
+            with self.assertRaises(mpbridge.BridgeError):
+                mpbridge.api("https://b", "k", "POST", "/v1/jobs", {"op": "search"})
+        self.assertEqual(calls, ["POST"])  # a retry could queue the search twice
 
 
 # ---------------------------------------------------------------- round trip
