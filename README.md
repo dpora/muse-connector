@@ -36,6 +36,7 @@ connector. muse-connector works fine without it.
 - [Modifying and contributing](#modifying-and-contributing)
 - [Responsible use](#responsible-use)
 - [Repository layout](#repository-layout)
+- [License](#license)
 
 ---
 
@@ -551,3 +552,7 @@ Not in the repository (git-ignored): your filled-in hook script and the
 setup wizard's progress and keys (`mpbridge-muse/`), keys and local test secrets (`.mpbridge.json`,
 `bridge/worker/.dev.vars`), and any local research material such as exports
 or browser captures.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
