@@ -236,6 +236,93 @@ class WizardFlowTest(unittest.TestCase):
             self.assertEqual(w.main(), 1)
         self.assertIn("--dashboard", w.text)
 
+    def _wrangler_needs(self, engines):
+        (self.root / "bridge/worker/node_modules/wrangler/package.json").write_text(
+            json.dumps({"engines": {"node": engines}}), encoding="utf-8")
+
+    def _with_node(self, version, fake, upgraded_to=None,
+                   listing="Node.js OpenJS.NodeJS.22 22.13.0 22.24.0 winget"):
+        """node --version answers `version` until winget runs, then `upgraded_to`."""
+        winget_calls = []
+        def run(argv, cwd, *, capture=False, stdin=None):
+            nonlocal version
+            if argv[1:] == ["--version"]:
+                return 0, version + "\n"
+            if argv[0].endswith("winget"):
+                winget_calls.append(argv[1:])
+                if argv[1] == "list":
+                    return 0, listing
+                if upgraded_to:
+                    version = upgraded_to
+                return 0, ""
+            return fake(argv, cwd, capture=capture, stdin=stdin)
+        run.winget_calls = winget_calls
+        return run
+
+    def test_old_node_declined_update_is_explained_before_login(self):
+        self._wrangler_needs(">=22.19.0")
+        fake = FakeWrangler()
+        run = self._with_node("v22.13.0", fake)
+        w = Wizard(self.root, run=run, answers=["n"])
+        self.assertEqual(w.main(), 1)
+        self.assertIn("needs Node.js 22.19.0 or newer, and you have 22.13.0", w.text)
+        self.assertIn("Update Node.js now with winget?", w.text)
+        self.assertIn("--dashboard", w.text)
+        self.assertEqual(run.winget_calls, [])
+        self.assertEqual(fake.calls, [])  # never tried to log in
+
+    def test_old_node_is_updated_with_winget_then_logs_in(self):
+        self._wrangler_needs(">=22.19.0")
+        fake = FakeWrangler()
+        run = self._with_node("v22.13.0", fake, upgraded_to="v22.24.0")
+        w = Wizard(self.root, run=run, answers=["y"])
+        self.assertEqual(w.main(), 0, w.text)
+        upgrade = [c for c in run.winget_calls if c[0] == "upgrade"]
+        self.assertEqual(len(upgrade), 1)
+        self.assertIn("OpenJS.NodeJS.22", upgrade[0])
+        self.assertIn("Node.js is now 22.24.0", w.text)
+        self.assertIn(["login"], [c[:1] for c in fake.calls])
+
+    def test_node_not_from_winget_installs_lts(self):
+        self._wrangler_needs(">=22.19.0")
+        run = self._with_node("v20.1.0", FakeWrangler(), upgraded_to="v24.1.0", listing="No installed package")
+        w = Wizard(self.root, run=run, answers=["y"])
+        self.assertEqual(w.main(), 0, w.text)
+        self.assertIn("OpenJS.NodeJS.LTS", [c for c in run.winget_calls if c[0] == "install"][0])
+
+    def test_update_that_does_not_take_says_open_new_terminal(self):
+        self._wrangler_needs(">=22.19.0")
+        run = self._with_node("v22.13.0", FakeWrangler())  # version unchanged after winget
+        w = Wizard(self.root, run=run, answers=["y"])
+        self.assertEqual(w.main(), 1)
+        self.assertIn("Open a new terminal", w.text)
+
+    def test_old_node_without_winget_is_explained(self):
+        self._wrangler_needs(">=22.19.0")
+        run = self._with_node("v22.13.0", FakeWrangler())
+        with mock.patch.object(wizard.shutil, "which", lambda n: None if n == "winget" else which(n)):
+            w = Wizard(self.root, run=run)
+            self.assertEqual(w.main(), 1)
+        self.assertNotIn("winget?", w.text)
+        self.assertIn("too old for wrangler", w.text)
+
+    def test_new_enough_node_logs_in(self):
+        self._wrangler_needs(">=22.19.0")
+        fake = FakeWrangler()
+        w = Wizard(self.root, run=self._with_node("v24.1.0", fake))
+        self.assertEqual(w.main(), 0, w.text)
+        self.assertIn(["login"], [c[:1] for c in fake.calls])
+
+    def test_failed_login_says_so(self):
+        fake = FakeWrangler()
+        def run(argv, cwd, *, capture=False, stdin=None):
+            if argv[2:3] == ["login"]:
+                return 1, ""
+            return fake(argv, cwd, capture=capture, stdin=stdin)
+        w = Wizard(self.root, run=run)
+        self.assertEqual(w.main(), 1)
+        self.assertIn("wrangler login didn't finish", w.text)
+
     def test_restart_makes_new_keys(self):
         self.assertEqual(Wizard(self.root).main(), 0)
         old = self.state()["secrets"]
@@ -264,6 +351,12 @@ class HelperTest(unittest.TestCase):
         out = "Deployed\n  https://mp-bridge.me.workers.dev\n  schedule: */5 * * * *"
         self.assertEqual(wizard.find_workers_url(out), "https://mp-bridge.me.workers.dev")
         self.assertIsNone(wizard.find_workers_url("https://other.me.workers.dev"))
+
+    def test_parse_min_version(self):
+        self.assertEqual(wizard.parse_min_version("v22.13.0"), (22, 13, 0))
+        self.assertEqual(wizard.parse_min_version(">=22.19.0"), (22, 19, 0))
+        self.assertEqual(wizard.parse_min_version(">=20"), (20, 0, 0))
+        self.assertIsNone(wizard.parse_min_version("*x"))
 
     def test_normalize_url(self):
         self.assertEqual(wizard.normalize_url(" https://mp-bridge.me.workers.dev/ "), "https://mp-bridge.me.workers.dev")
